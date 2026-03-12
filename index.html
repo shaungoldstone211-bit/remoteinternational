@@ -789,10 +789,17 @@
                 return CONFIG.airtable;
             }
 
-            async function airtableRequest(endpoint, options = {}) {
-                const config = getAirtableConfig();
-                // BUG FIX: Removed space in URL
-                const url = `https://api.airtable.com/v0/${config.baseId}/${endpoint}`;
+async function sheetDBRequest(endpoint, options = {}) {
+    const baseURL = 'https://sheetdb.io/api/v1/kq9s93z6tvc2d';
+    const url = endpoint ? `${baseURL}/${endpoint}` : baseURL;
+    
+    const response = await fetch(url, {
+        ...options,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options.headers
+        }
+    });
                 
                 const response = await fetch(url, {
                     ...options,
@@ -810,9 +817,56 @@
                 return response.json();
             }
 
-            async function loadData() {
-                try {
-                    if (isAirtableConfigured()) {
+async function loadData() {
+    try {
+        // Load from SheetDB
+        const jobsData = await sheetDBRequest('jobs');
+        state.jobs = jobsData.map(record => ({
+            id: record.id,
+            title: record.title || '',
+            company: record.company || '',
+            sector: record.sector || 'Other',
+            otherSector: record.otherSector || '',
+            type: record.type || 'Full-time',
+            location: record.location || 'Remote',
+            salary: record.salary || '',
+            description: record.description || '',
+            applyUrl: record.apply_url || '',
+            postedDate: record.created_at || new Date().toISOString(),
+            views: parseInt(record.views) || 0,
+            applyCount: parseInt(record.apply_count) || 0,
+            status: (record.status || 'approved').toLowerCase()
+        }));
+
+        try {
+            const appsData = await sheetDBRequest('applications');
+            state.applications = appsData.map(record => ({
+                id: record.id,
+                jobId: record.job_id || '',
+                jobTitle: record.job_title || '',
+                company: record.company || '',
+                name: record.name || '',
+                email: record.email || '',
+                phone: record.phone || '',
+                linkedIn: record.linkedin || '',
+                source: record.source || '',
+                message: record.message || '',
+                date: record.created_at || new Date().toISOString(),
+                status: record.status || 'new'
+            }));
+        } catch (e) {
+            state.applications = [];
+        }
+    } catch (e) {
+        console.error('Error loading data:', e);
+        showToast('Failed to load from SheetDB: ' + e.message, 'error');
+        // Fallback to local storage
+        const jobs = localStorage.getItem(CONFIG.storagePrefix + 'jobs');
+        const applications = localStorage.getItem(CONFIG.storagePrefix + 'applications');
+        state.jobs = jobs ? JSON.parse(jobs) : getDefaultJobs();
+        state.applications = applications ? JSON.parse(applications) : [];
+    }
+}
                         const config = getAirtableConfig();
                         
                         const jobsData = await airtableRequest(`${config.jobsTable}?sort[0][field]=Posted Date&sort[0][direction]=desc`);
@@ -1120,14 +1174,27 @@
                 }
 
                 try {
-                    if (isAirtableConfigured()) {
-                        const config = getAirtableConfig();
+                // Save to SheetDB
+await sheetDBRequest('applications', {
+    method: 'POST',
+    body: JSON.stringify({
+        data: [{
+            id: Date.now().toString(),
+            job_id: application.jobId,
+            job_title: application.jobTitle,
+            company: application.company,
+            name: application.name,
+            email: application.email,
+            phone: application.phone,
+            linkedin: application.linkedIn,
+            source: application.source,
+            message: application.message,
+            created_at: application.date,
+            status: 'new'
+        }]
+    })
+});
                         
-                        await airtableRequest(config.applicationsTable, {
-                            method: 'POST',
-                            body: JSON.stringify({
-                                fields: {
-                                    'Job ID': application.jobId,
                                     'Job Title': application.jobTitle,
                                     'Company': application.company,
                                     'Name': application.name,
@@ -1726,4 +1793,5 @@
         }
     </script>
 </body>
+
 </html>
